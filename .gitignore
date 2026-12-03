@@ -1,0 +1,5 @@
+# test output and private notes
+tests/out/
+HANDOFF*.md
+__pycache__/
+.DS_Store

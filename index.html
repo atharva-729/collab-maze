@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b0c12">
+<link rel="icon" href="data:,">
+<title>Collab Maze</title>
+<script>
+  // One page, one address: with ?r=ROOM (or ?phone) it's a phone; otherwise it's the big screen.
+  (function () { var q = new URLSearchParams(location.search); document.documentElement.className = (q.has("r") || q.has("phone")) ? "is-phone" : "is-stage"; })();
+</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ================================================= STAGE (laptop + projector) ================================= -->
+<main id="stage">
+  <header class="s-top">
+    <div class="s-wins" id="winsA"></div>
+    <div class="s-mid">
+      <h1>Collab Maze</h1>
+      <div class="s-clock" id="clock">–</div>
+    </div>
+    <div class="s-wins r" id="winsB"></div>
+  </header>
+  <div class="s-halves" id="halves"></div>
+  <div class="s-count" id="countdown"></div>
+  <div class="s-over hidden" id="over"></div>
+
+  <button class="s-gear" id="gear" title="Host panel (H)">⚙</button>
+  <section class="s-host open" id="host">
+    <div class="h-row"><b>Host</b><span class="small" id="relayPill">relay: connecting…</span></div>
+    <div class="h-row">
+      <button class="primary" id="bStart" title="Start the round (Space)">Start round</button>
+      <button id="bPause" title="Pause / resume (P)">Pause</button>
+    </div>
+    <div class="h-row">
+      <button id="bNew" title="New maze, back to the lobby (M)">New maze</button>
+      <button id="bRestart" title="Same maze again, back to the lobby">Same maze again</button>
+    </div>
+    <div class="h-row h-preset">
+      <span class="small">Preset</span>
+      <button data-p="easy">Easy</button><button data-p="normal">Normal</button><button data-p="hard">Hard</button>
+    </div>
+
+    <div class="h-sec">Teams</div>
+    <div class="h-row"><input type="text" id="nameA" maxlength="20"><input type="text" id="nameB" maxlength="20"></div>
+    <div class="h-row"><span class="small" id="winsTxt"></span><button id="bWins" class="mini">Reset wins</button></div>
+
+    <div class="h-sec">The vote</div>
+    <label class="h-lbl">Seconds per move <b id="vTick"></b><input type="range" id="tick" min="0.25" max="2" step="0.05"></label>
+    <label class="h-lbl">Agreement needed <b id="vAgree"></b><input type="range" id="agree" min="0.3" max="1" step="0.05"></label>
+    <label class="h-lbl">A tap counts for <b id="vTap"></b><input type="range" id="tap" min="1" max="4" step="1"></label>
+    <label class="h-check"><input type="checkbox" id="countIdle"> Idle phones count against (share of everyone, not just those pressing)</label>
+
+    <div class="h-sec">The maze <span class="small">(changes start a new maze while in the lobby)</span></div>
+    <label class="h-lbl">Size <b id="vSize"></b><input type="range" id="size" min="5" max="17" step="1"></label>
+    <label class="h-lbl">Extra loops <b id="vLoops"></b><input type="range" id="loops" min="0" max="1" step="0.05"></label>
+    <label class="h-check"><input type="checkbox" id="sameMaze"> Same maze for both teams (else different mazes, equal route length)</label>
+    <label class="h-lbl">Enemies per maze <b id="vEnemies"></b><input type="range" id="enemies" min="0" max="6" step="1"></label>
+    <label class="h-lbl">Enemies step every <b id="vEnemyEvery"></b><input type="range" id="enemyEvery" min="1" max="4" step="1"></label>
+    <label class="h-lbl">When caught <select id="onHit"><option value="stun">Stunned for a few seconds</option><option value="start">Back to the start (keeps the key)</option></select></label>
+    <label class="h-lbl">Stunned for <b id="vStun"></b><input type="range" id="stun" min="0.5" max="8" step="0.5"></label>
+    <label class="h-lbl">Freeze stars per maze <b id="vStars"></b><input type="range" id="stars" min="0" max="4" step="1"></label>
+    <label class="h-lbl">A star freezes the other team for <b id="vFreeze"></b><input type="range" id="freeze" min="1" max="10" step="0.5"></label>
+    <label class="h-lbl">Time limit <b id="vTime"></b><input type="range" id="time" min="0" max="600" step="30"></label>
+
+    <div class="h-sec">Screen</div>
+    <label class="h-check"><input type="checkbox" id="liveVotes"> Show live votes (bars fill as people press)</label>
+    <label class="h-check"><input type="checkbox" id="preview"> Show the maze in the lobby (else it's revealed at Start)</label>
+    <label class="h-check"><input type="checkbox" id="sound"> Sound</label>
+    <label class="h-check"><input type="checkbox" id="tickSound"> Tick sound each move</label>
+
+    <details class="h-fake">
+      <summary>Bots (testing, demo, or filling a thin team)</summary>
+      <label class="h-lbl">Team A bots <b id="vBotsA"></b><input type="range" id="botsA" min="0" max="20" step="1" value="0"></label>
+      <label class="h-lbl">Team A bots press the right way <b id="vSkillA"></b><input type="range" id="skillA" min="0" max="1" step="0.05" value="0.8"></label>
+      <label class="h-lbl">Team B bots <b id="vBotsB"></b><input type="range" id="botsB" min="0" max="20" step="1" value="0"></label>
+      <label class="h-lbl">Team B bots press the right way <b id="vSkillB"></b><input type="range" id="skillB" min="0" max="1" step="0.05" value="0.8"></label>
+    </details>
+
+    <div class="h-stats small" id="stats"></div>
+    <div class="small">Keys: H panel · Space start · P pause · M new maze · F full screen · WASD / arrows push team A / B one step (rescue)</div>
+  </section>
+  <div class="ver" id="sVer"></div>
+</main>
+
+<!-- ================================================= PHONE ====================================================== -->
+<main id="phone">
+  <div class="link" id="pLink"><i></i><span id="pLinkText">…</span></div>
+  <div class="p-team" id="pTeam"><span class="small">Team</span><b id="pTeamName">…</b></div>
+  <div class="p-status" id="pStatus">Connecting…</div>
+  <div class="p-tick"><i id="pTick"></i></div>
+  <div class="pad" id="pad">
+    <button class="pb up" data-d="0" aria-label="Up">▲</button>
+    <button class="pb left" data-d="3" aria-label="Left">◀</button>
+    <div class="pc" id="pCenter">·</div>
+    <button class="pb right" data-d="1" aria-label="Right">▶</button>
+    <button class="pb down" data-d="2" aria-label="Down">▼</button>
+  </div>
+  <div class="p-result" id="pResult">&nbsp;</div>
+  <div class="p-hint">Watch the big screen. <b>Hold</b> an arrow to keep voting for it. Your team moves only when enough of you press the <b>same</b> arrow.</div>
+  <div class="ver" id="pVer"></div>
+</main>
+
+<script src="config.js"></script>
+<script src="relay.js"></script>
+<script src="maze.js"></script>
+<script src="game.js"></script>
+<script src="sfx.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="phonelink.js"></script>
+<script src="stage.js"></script>
+<script src="phone.js"></script>
+</body>
+</html>

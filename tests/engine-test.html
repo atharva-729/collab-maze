@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Collab Maze · engine tests</title>
+<style>body { font:13px/1.45 monospace; background:#111; color:#ddd; padding:16px; } .f { color:#ff6b6b; } .p { color:#6bff9c; }</style></head>
+<body><h3>Engine tests</h3><pre id="out"></pre>
+<script src="../config.js"></script>
+<script src="../maze.js"></script>
+<script src="../game.js"></script>
+<script>
+"use strict";
+const out = [], M = window.Maze;
+let fails = 0, passes = 0;
+function ok(cond, msg) { (cond ? passes++ : fails++); out.push(`<span class="${cond ? "p" : "f"}">${cond ? "PASS" : "FAIL"}</span> ${msg}`); }
+const cfg = (o) => Object.assign({}, CONFIG, { enemies: 0, stars: 0, timeLimit: 0 }, o || {});
+
+// ---------- mazes ----------
+let allConnected = true, perfect = true, sameSeed = true;
+for (let size = 5; size <= 17; size++) for (let s = 1; s <= 25; s++) {
+  const m = M.generate(size, size, s * 977, 0), d = M.bfs(m, 0);
+  if ([...d].some((x) => x < 0)) allConnected = false;
+  let edges = 0; for (let c = 0; c < size * size; c++) { if (M.open(m, c, 1)) edges++; if (M.open(m, c, 2)) edges++; }
+  if (edges !== size * size - 1) perfect = false;
+  const m2 = M.generate(size, size, s * 977, 0);
+  if (m2.walls.join() !== m.walls.join()) sameSeed = false;
+}
+ok(allConnected, "every cell reachable (sizes 5–17, 25 seeds each)");
+ok(perfect, "loops = 0 gives a perfect maze (exactly one path between any two cells)");
+ok(sameSeed, "same seed → same maze (both screens / fake players agree)");
+{
+  let more = 0;
+  for (let s = 1; s <= 30; s++) { const m = M.generate(11, 11, s, 0.5); let e = 0; for (let c = 0; c < 121; c++) { if (M.open(m, c, 1)) e++; if (M.open(m, c, 2)) e++; } if (e > 120) more++; }
+  ok(more === 30, `loops = 0.5 adds extra passages (${more}/30 mazes)`);
+}
+{
+  let good = 0, n = 0, minRatio = 9;
+  for (let s = 1; s <= 60; s++) {
+    const L = M.build({ size: 9, loops: 0.35, enemies: 3, stars: 2, seed: s * 31 }); n++;
+    const items = [L.start, L.exit, L.key, ...L.stars, ...L.enemies];
+    const distinct = new Set(items).size === items.length;
+    const enemyFar = L.enemies.every((c) => L.dS[c] >= 6);
+    minRatio = Math.min(minRatio, L.difficulty / L.dS[L.exit]);
+    if (distinct && enemyFar && L.dS[L.key] > 0 && L.stars.length === 2 && L.enemies.length === 3) good++;
+  }
+  ok(good === n, `layout: key, door, 2 stars, 3 enemies on distinct cells, enemies ≥ 6 steps from the start (${good}/${n})`);
+  ok(minRatio > 1.05, `the key is a real detour: route via key ≥ ${minRatio.toFixed(2)}× the direct route`);
+}
+{
+  let worst = 0;
+  for (let s = 1; s <= 30; s++) { const [a, b] = M.buildPair({ size: 11, loops: 0.3, enemies: 2, stars: 2, seed: s * 101, sameMaze: false }); worst = Math.max(worst, Math.abs(a.difficulty - b.difficulty)); if (a.maze.walls.join() === b.maze.walls.join()) worst = 99; }
+  ok(worst <= 1, `different mazes: route lengths match within ${worst} step(s), and the mazes differ`);
+  const [a, b] = M.buildPair({ size: 9, loops: 0.3, enemies: 2, stars: 2, seed: 5, sameMaze: true });
+  ok(a.maze.walls.join() === b.maze.walls.join() && a.key === b.key && a.enemies.join() === b.enemies.join(), "same maze: identical walls, key and enemies");
+}
+
+// ---------- votes ----------
+function teamOf(g, team, n, t) { for (let i = 0; i < n; i++) g.report(team, "p" + i, { t: "ping" }, t); }
+{
+  const g = new Game(cfg({ agree: 0.7, countIdle: true })), t = 1000;
+  teamOf(g, "A", 10, t);
+  for (let i = 0; i < 7; i++) g.report("A", "p" + i, { t: "press", d: 1 }, t);
+  let v = g.tally("A", t + 10);
+  ok(v.pass && v.dir === 1 && v.need === 7, `70%: 7 of 10 pressing → → moves (need ${v.need})`);
+  g.report("A", "p6", { t: "release" }, t + 20);
+  v = g.tally("A", t + 20 + g.periodMs() * CONFIG.tapTicks + 5);
+  ok(!v.pass && v.top === 6, "after release + tap expiry: 6 of 10 → no move");
+  v = g.tally("A", t + 30);
+  ok(v.pass && v.top === 7, "a released button still counts as a tap for a short while");
+}
+{
+  const g = new Game(cfg({ agree: 0.7, countIdle: false })), t = 1000;
+  teamOf(g, "A", 10, t);
+  for (let i = 0; i < 3; i++) g.report("A", "p" + i, { t: "press", d: 0 }, t);
+  const v = g.tally("A", t + 10);
+  ok(v.pass && v.den === 3, "idle phones not counted: 3 of 3 pressers agree → moves");
+}
+{
+  const g = new Game(cfg({ agree: 0.4 })), t = 1000;
+  teamOf(g, "A", 10, t);
+  for (let i = 0; i < 4; i++) g.report("A", "p" + i, { t: "press", d: 0 }, t);
+  for (let i = 4; i < 8; i++) g.report("A", "p" + i, { t: "press", d: 2 }, t);
+  const v = g.tally("A", t + 10);
+  ok(!v.pass && v.dir === -1, "a tie never moves (4 ↑ vs 4 ↓ at 40%)");
+}
+{
+  const g = new Game(cfg()), t = 1000;
+  teamOf(g, "A", 4, t);
+  for (let i = 0; i < 4; i++) g.report("A", "p" + i, { t: "press", d: 1 }, t);
+  ok(g.tally("A", t + CONFIG.holdStaleMs + 1500).voters === 0, "a held button with no refresh (lost release) stops counting");
+  g.report("A", "p0", { t: "press", d: 1, re: 1 }, t + 3000);
+  const p0 = g.players.A.get("p0");
+  ok(p0.held === 1 && p0.tapAt === t, "a refresh keeps a hold alive but isn't a new tap");
+  ok(g.tally("A", t + CONFIG.aliveMs + 1500).active === 1, "silent phones drop out of the team count");
+  g.report("A", "p0", { t: "bye" }, t + 3100);
+  ok(!g.players.A.has("p0"), "bye removes the player");
+}
+
+// ---------- playing ----------
+// runs the game with simulated time until it ends (or maxSec)
+function play(g, maxSec, every) {
+  let now = 10000;
+  g.start(now);
+  while (now < 10000 + maxSec * 1000 && g.phase !== "over") { now += every || 20; g.update(now); }
+  return now;
+}
+{
+  const g = new Game(cfg({ size: 9, tickSec: 0.5, agree: 0.7 }));
+  g.setBots("A", 12, 1); g.setBots("B", 12, 0);
+  play(g, 600);
+  const A = g.teams.A;
+  ok(g.phase === "over" && g.winner === "A", `perfect bots finish; the clueless team doesn't (winner ${g.winner})`);
+  ok(A.hasKey && A.finished && A.stats.moves === A.L.difficulty, `perfect team: shortest route via the key (${A.stats.moves} moves = ${A.L.difficulty})`);
+  ok(g.syncScore("A") > 0.99, `perfect team sync ${(g.syncScore("A") * 100).toFixed(0)}%`);
+  ok(g.wins.A === 1, "win counted");
+}
+{
+  let aw = 0, draws = 0;
+  for (let r = 0; r < 12; r++) {
+    const g = new Game(cfg({ size: 9, tickSec: 0.5, agree: 0.6, enemies: 2, stars: 2, timeLimit: 300 }));
+    g.setBots("A", 12, 0.9); g.setBots("B", 12, 0.6);
+    play(g, 400);
+    if (g.winner === "A") aw++; if (g.winner === "draw") draws++;
+  }
+  ok(aw >= 10, `better-synced team (90% vs 60%) wins ${aw}/12 rounds with enemies and stars on`);
+}
+{
+  // enemies: run both teams on the same maze, same moves → identical enemy paths; and getting caught stuns
+  const g = new Game(cfg({ size: 9, enemies: 4, enemyEvery: 1, stunSec: 2, sameMaze: true }));
+  g.setBots("A", 6, 1); g.setBots("B", 6, 1);
+  let sameEnemies = true, hits = 0, stunSeen = false;
+  let now = 10000; g.start(now);
+  while (g.phase !== "over" && now < 10000 + 300000) {
+    now += 20; g.update(now);
+    if (g.teams.A.enemies.map((e) => e.pos).join() !== g.teams.B.enemies.map((e) => e.pos).join()) sameEnemies = false;
+    if (g.teams.A.stun > 0) stunSeen = true;
+  }
+  hits = g.teams.A.stats.hits;
+  ok(sameEnemies, "same maze: enemies move identically on both halves");
+  ok(hits === 0 || stunSeen, `caught ${hits} times; caught → stunned`);
+  ok(g.phase === "over", `still finishes with 4 fast enemies (${g.winner})`);
+}
+{
+  let hitTotal = 0;
+  for (let r = 0; r < 10; r++) { const g = new Game(cfg({ size: 9, enemies: 4, enemyEvery: 1 })); g.setBots("A", 6, 1); g.setBots("B", 6, 1); play(g, 300); hitTotal += g.teams.A.stats.hits + g.teams.B.stats.hits; }
+  ok(hitTotal > 0, `enemies do catch teams (${hitTotal} catches in 10 rounds with 4 fast enemies)`);
+}
+{
+  // a star freezes the other team: put team A next to a star and step onto it
+  const g = new Game(cfg({ size: 9, stars: 1, freezeSec: 3, tickSec: 0.5 }));
+  const A = g.teams.A, L = A.L, sc = L.stars[0];
+  let d = -1, from = -1;
+  for (let k = 0; k < 4 && d < 0; k++) { const n = M.step(L.maze, sc, k); if (n >= 0 && M.open(L.maze, sc, k)) { from = n; d = M.OPP[k]; } }
+  A.pos = from;
+  let now = 10000; g.start(now); now += 3001; g.update(now);
+  A.force = d; now += 501; g.update(now);
+  ok(A.pos === sc && g.teams.B.frozen === 6, `star: A grabs it, B frozen for ${g.teams.B.frozen} ticks (3 s)`);
+  teamOf(g, "B", 3, now); for (let i = 0; i < 3; i++) g.report("B", "p" + i, { t: "press", d: 1 }, now);
+  const bpos = g.teams.B.pos; now += 501; g.update(now);
+  ok(g.teams.B.pos === bpos && g.teams.B.last.result === "frozen", "a frozen team doesn't move even when everyone agrees");
+}
+{
+  // the door is locked without the key
+  const g = new Game(cfg({ size: 7 }));
+  const A = g.teams.A, L = A.L;
+  const k = [0, 1, 2, 3].find((d) => M.open(L.maze, L.exit, d));
+  A.pos = M.step(L.maze, L.exit, k);
+  let now = 10000; g.start(now); now += 3001; g.update(now);
+  A.force = M.OPP[k]; now += 501; g.update(now);
+  ok(A.pos === L.exit && !A.finished && g.phase === "play", "door without the key: no win");
+  ok(g.events.some((e) => e.type === "locked"), "… and a 'get the key first' event");
+}
+{
+  // time limit: closer team wins
+  const g = new Game(cfg({ size: 11, timeLimit: 30, tickSec: 0.5 }));
+  g.setBots("A", 8, 0.7); g.setBots("B", 8, 0.2);
+  play(g, 40);
+  ok(g.phase === "over" && g.endWhy === "time", `time limit ends the round (${(g.playMs / 1000).toFixed(1)} s)`);
+  const ra = g.remaining("A"), rb = g.remaining("B");
+  ok(g.winner === (ra < rb ? "A" : rb < ra ? "B" : g.winner), `closer team wins at time-up (${ra} vs ${rb} steps to go → ${g.winner})`);
+}
+{
+  // pause stops the clock and the ticks
+  const g = new Game(cfg({ timeLimit: 60 }));
+  g.setBots("A", 5, 1);
+  let now = 10000; g.start(now); for (let i = 0; i < 200; i++) { now += 20; g.update(now); }
+  g.pause(now); const tk = g.tick, ms = g.playMs;
+  for (let i = 0; i < 300; i++) { now += 20; g.update(now); }
+  ok(g.tick === tk && Math.abs(g.playMs - ms) < 1, "paused: no ticks, clock stopped");
+  g.pause(now); for (let i = 0; i < 100; i++) { now += 20; g.update(now); }
+  ok(g.tick > tk, "resumed: ticks again");
+}
+{
+  // tap is used up by a move: one tap = one step
+  const g = new Game(cfg({ size: 9, tapTicks: 3, agree: 0.5 }));
+  const A = g.teams.A;
+  let now = 10000; g.start(now); now += 3001; g.update(now);
+  teamOf(g, "A", 1, now);
+  const d = [1, 2].find((k) => M.open(A.L.maze, A.pos, k));
+  g.report("A", "p0", { t: "press", d }, now); g.report("A", "p0", { t: "release" }, now + 50);
+  for (let i = 0; i < 4; i++) { now += 500; g.update(now); }
+  ok(A.stats.moves === 1, `one tap = one step even with taps lasting 3 ticks (moved ${A.stats.moves})`);
+}
+{
+  // speed: 30 players per team, 1000 ticks
+  const g = new Game(cfg({ size: 15, enemies: 6, stars: 4, tickSec: 0.25 }));
+  g.setBots("A", 30, 0.5); g.setBots("B", 30, 0.5);
+  const t0 = performance.now(); let now = 10000; g.start(now);
+  for (let i = 0; i < 20000 && g.phase !== "over"; i++) { now += 15; g.update(now); g.tally("A", now); g.tally("B", now); }
+  const ms = performance.now() - t0;
+  ok(ms < 1500, `speed: 20 000 updates with 60 players + live tallies in ${ms.toFixed(0)} ms`);
+}
+
+out.unshift(fails ? `<span class="f">FAILED ${fails}</span> (${passes} passed)` : `<span class="p">ALL PASS</span> (${passes})`);
+document.getElementById("out").innerHTML = out.join("\n");
+document.title = fails ? "FAIL" : "PASS";
+</script></body></html>

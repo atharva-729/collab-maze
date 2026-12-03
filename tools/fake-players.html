@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collab Maze · fake players</title>
+<link rel="stylesheet" href="../style.css">
+<style>body { padding:16px; max-width:520px; margin:auto; } .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:12px; margin:10px 0; }
+label { display:block; margin:10px 0 0; color:var(--dim); } label b { float:right; color:#fff; } .row { display:flex; gap:10px; margin-top:12px; }</style>
+</head><body>
+<h2>Fake players</h2>
+<div class="small">Simulated phones that join a real big screen's room over the public relay and press arrows like people
+  (each on its own connection). For testing a full room. <code>?r=ROOM&amp;a=15&amp;b=15&amp;sa=0.8&amp;sb=0.7</code> starts straight away.</div>
+<div class="card">
+  <label>Room code<input type="text" id="room" placeholder="ABCDE"></label>
+  <label>Team A players <b id="va"></b><input type="range" id="a" min="0" max="60" value="15"></label>
+  <label>… press the right way <b id="vsa"></b><input type="range" id="sa" min="0" max="1" step="0.05" value="0.8"></label>
+  <label>Team B players <b id="vb"></b><input type="range" id="b" min="0" max="60" value="15"></label>
+  <label>… press the right way <b id="vsb"></b><input type="range" id="sb" min="0" max="1" step="0.05" value="0.7"></label>
+  <div class="row"><button class="primary" id="go">Start</button><button id="stop">Stop all</button></div>
+</div>
+<div class="card small" id="st">idle</div>
+<script src="../config.js"></script>
+<script src="../relay.js"></script>
+<script src="../maze.js"></script>
+<script src="fakeplayer.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id), q = new URLSearchParams(location.search);
+let players = [];
+const lbl = () => { $("va").textContent = $("a").value; $("vb").textContent = $("b").value; $("vsa").textContent = Math.round($("sa").value * 100) + "%"; $("vsb").textContent = Math.round($("sb").value * 100) + "%"; };
+["a", "b", "sa", "sb"].forEach((id) => { if (q.get(id)) $(id).value = q.get(id); $(id).oninput = lbl; });
+if (q.get("r")) $("room").value = q.get("r");
+lbl();
+function stop() { players.forEach((p) => p.stop()); players = []; }
+function start() {
+  stop();
+  const room = Relay.cleanRoom($("room").value); if (!room) { alert("Room code?"); return; }
+  for (const [team, n, s] of [["A", +$("a").value, +$("sa").value], ["B", +$("b").value, +$("sb").value]])
+    for (let i = 0; i < n; i++) setTimeout(() => { const p = new RelayPlayer({ room, team, skill: s, broker: +(q.get("bk") || 0) }); players.push(p); p.start(); }, i * 120 + Math.random() * 60);
+}
+$("go").onclick = start; $("stop").onclick = stop;
+setInterval(() => {
+  const on = players.filter((p) => p.c && p.c.open).length, sent = players.reduce((a, p) => a + p.stats.sent, 0);
+  const rtts = players.map((p) => p.stats.rtt).filter((x) => x != null).sort((a, b) => a - b);
+  $("st").textContent = `${players.length} started · ${on} connected · ${sent} messages sent · round trip median ${rtts.length ? Math.round(rtts[rtts.length >> 1]) : "–"} ms`;
+}, 500);
+if (q.get("r")) start();
+</script>
+</body></html>
